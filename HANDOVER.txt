@@ -1,9 +1,17 @@
 HBlink4 HANDOVER
 ================
-Updated: 2026-09-01
+Updated: 2026-12-09 (voice quality planning; September incident notes retained below)
 
-Repository
-----------
+Next task: parrot spoken-report voice quality
+--------------------------------------------
+- Owner requests a clearer, crisper TG9990 synthesised report.
+- See docs/parrot_voice_quality_handover.md for the current asset architecture, candidate voice engines, lossless PCM master proposal, matched-level AMBE round-trip audition plan, codec safeguards and deployment gates.
+- HBlink4 main and hblink-website configured pin were both f491acc3b54ba716c57d0e61af1a41ebfea7a369 at review; live installed revision was not checked.
+- No assets or runtime code changed. Audition candidate voices before selecting or regenerating all 210 assets. No deployment or paid synthesis authorised.
+- The September incident notes below are historical and must not be treated as a fresh verification of production.
+
+Repository (September 2026 historical record)
+--------------------------------------------
 Canonical repository: https://github.com/alhedward/HBlink4.git
 Default branch: main
 Validated production base: f97d74c40902032bdb2258339c13c50227bb3f93
@@ -55,8 +63,8 @@ Safety / invariants
 - Never expose HomeBrew/OpenBridge passphrases, full config backups, password hashes, Cognito credentials or tokens.
 - Production must never run gTTS/ffmpeg tooling.
 
-Validation and deployment next steps
-------------------------------------
+September 2026 validation and deployment plan (historical)
+--------------------------------------------------------
 1. Require HBlink4 Regression CI to pass on fix/parrot-runtime-60db.
 2. Merge only after required review/CI gates are satisfied.
 3. Pin the exact merged HBlink4 SHA in hblink-website on a fresh fix branch.
