@@ -54,3 +54,40 @@ def test_wave_and_frame_alignment(tmp_path):
     assert list(builder.chunks(pcm, 320)) == [pcm]
     with pytest.raises(RuntimeError):
         list(builder.chunks(pcm + b"x", 320))
+
+
+def test_input_attenuation_is_applied_without_renormalisation():
+    samples = [0, 1000, -1000, 10000, -10000, 32767, -32768]
+    data = builder.pack(samples)
+    assert builder.attenuate_input(data, 0) == data
+    reduced = builder.unpack(builder.attenuate_input(data, 30))
+    assert reduced == (0, 32, -32, 316, -316, 1036, -1036)
+    with pytest.raises(ValueError):
+        builder.attenuate_input(data, -1)
+
+
+def test_rf_archive_contains_separate_pcm_bank(tmp_path):
+    pcm = builder.pack([1, -1] * 80)
+    _, baseline = builder.read_baseline()
+    ambe = baseline["number_0"][:9]
+    path = tmp_path / "rf.tar.gz"
+    builder.write_archive(path, {"format": "rf-pcm-and-ambe-plus-2-v1"},
+                          {"number_0": ambe}, {"number_0": pcm})
+    with tarfile.open(path, "r:gz") as tar:
+        assert tar.extractfile("pcm/number_0.pcm").read() == pcm
+        assert tar.extractfile("ambe/number_0.ambe").read() == ambe
+
+
+def test_rf_cleanup_suppresses_only_quiet_gaps_and_fades_edges():
+    quiet = [12] * 1600
+    speech = [2000, -2000] * 800
+    result = builder.unpack(builder.clean_rf_pcm(builder.pack(quiet + speech + quiet)))
+    assert len(result) == 4800
+    assert result[:800] == (0,) * 800
+    assert result[-800:] == (0,) * 800
+    assert result[1600:3200] == tuple(speech)
+    assert result[0] == result[-1] == 0
+    assert not any(builder.clean_rf_pcm(bytes(320)))
+    tail = [60, -60] * 160
+    result = builder.unpack(builder.clean_rf_pcm(builder.pack(speech + tail + quiet)))
+    assert result[1600:1920] == tuple(tail)

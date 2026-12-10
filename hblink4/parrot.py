@@ -183,6 +183,13 @@ class ParrotService:
             else {}
         )
 
+        self._rf_pcm_assets = {}
+        if self.settings.voice_telemetry.enabled:
+            from .parrot_rf_voice_assets import load_rf_assets
+            self._rf_pcm_assets, rf_ambe = load_rf_assets()
+            if rf_ambe:
+                self._voice_assets = rf_ambe
+
         if self.settings.enabled:
             LOGGER.info(
                 "[PARROT] enabled on TG%d (delay %.1fs, max %.0fs)",
@@ -193,8 +200,8 @@ class ParrotService:
             if self.settings.voice_telemetry.enabled:
                 if self._voice_assets:
                     LOGGER.info(
-                        "[PARROT] voice telemetry enabled with %d AMBE assets",
-                        len(self._voice_assets),
+                        "[PARROT] voice telemetry enabled with %d AMBE fallback assets and %d RF PCM assets",
+                        len(self._voice_assets), len(self._rf_pcm_assets),
                     )
                 else:
                     LOGGER.warning(
@@ -484,6 +491,7 @@ def install_parrot(protocol_cls) -> None:
                                 colour_code=colour_code,
                                 source_id=voice.source_id_bytes,
                                 assets=service._voice_assets,
+                                pcm_assets=service._rf_pcm_assets,
                             )
                             telemetry_status = "playing"
                             _emit_parrot_event(
