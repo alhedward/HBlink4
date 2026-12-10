@@ -33,7 +33,8 @@ from parrot_ambe import (  # noqa: E402
 from parrot_pcm_codec import OpenDMRParrotCodec  # noqa: E402
 
 COMMIT = "d28164b39ba4d91ad5948ff22707937f8944f70f"
-UPSTREAM = "https://github.com/MW0MWZ/OpenDMR.git"
+# Verified mirror retains the exact pinned upstream commit.
+UPSTREAM = "https://github.com/hicaoc/softdmr.git"
 BASELINE = ROOT / "hblink4/parrot_voice_assets.tar.gz"
 FIXED = {
     "bit_error_rate", "received_signal_strength_indication", "point",
@@ -96,7 +97,7 @@ def read_baseline():
 def build_codec(work):
     # Always use a disposable source clone; never touch installed libraries.
     src = work / "opendmr"
-    run("git", "clone", "--no-checkout", UPSTREAM, src)
+    run("env", "GIT_TERMINAL_PROMPT=0", "git", "clone", "--no-checkout", UPSTREAM, src)
     run("git", "-C", src, "checkout", "--detach", COMMIT)
     if capture("git", "-C", src, "rev-parse", "HEAD") != COMMIT:
         raise RuntimeError("Unexpected OpenDMR revision")
@@ -248,7 +249,7 @@ def main():
         parser.error("attenuation must be between 0 and 60 dB")
     if sys.byteorder != "little":
         parser.error("This build requires a little-endian host")
-    for command in ("aws", "git", "make", "gcc", "g++", "ffmpeg"):
+    for command in ("aws", "git", "make", "gcc", "g++", "ffmpeg", "env"):
         if not shutil.which(command):
             parser.error(f"Missing dependency: {command}")
     out = args.output.expanduser().resolve()
@@ -333,7 +334,7 @@ def main():
                 "build": {"filter": FILTER, "active_rms_dbfs": -20,
                           "peak_ceiling_dbfs": -3, "encoder_source_sha256": patched_source_sha,
                           "baseline_sha256": spec["baseline_sha256"],
-                          "codec_version": codec.version,
+                          "codec_version": codec.version, "encoder_source_repository": UPSTREAM,
                           "generator_sha256": sha(Path(__file__).read_bytes())},
                 "assets": meta,
             }
