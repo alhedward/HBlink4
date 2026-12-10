@@ -14,7 +14,6 @@ import hashlib
 import io
 import json
 import math
-import os
 from pathlib import Path
 import shutil
 import struct
@@ -165,7 +164,7 @@ def level(data, target_db=-20.0):
     peak = max(map(abs, samples), default=0)
     if not peak:
         raise RuntimeError("Unexpected silent audio")
-    active = [x for x in samples if abs(x) >= max(100, peak * 0.03)]
+    active = [x for x in samples if abs(x) >= min(peak, max(100, peak * 0.03))]
     rms = math.sqrt(sum(x * x for x in active) / len(active))
     gain = min(32767 * 10 ** (target_db / 20) / rms,
                32767 * 10 ** (-3 / 20) / peak)
@@ -342,10 +341,12 @@ def main():
             write_archive(archive, manifest, assets)
             # Independently reread the actual archive and validate each frame.
             with tarfile.open(archive, "r:gz") as tar:
-                assert json.load(tar.extractfile("manifest.json")) == manifest
+                if json.load(tar.extractfile("manifest.json")) != manifest:
+                    raise RuntimeError("Archive manifest differs from build manifest")
                 for name in EXPECTED:
                     data = tar.extractfile(f"ambe/{name}.ambe").read()
-                    assert data == assets[name]
+                    if data != assets[name]:
+                        raise RuntimeError(f"Archive payload mismatch: {name}")
                     for frame in chunks(data, 9):
                         validate_canonical_frame(repair(frame))
             (out / "manifest.json").write_bytes(json_bytes(manifest))
