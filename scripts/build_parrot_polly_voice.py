@@ -52,6 +52,11 @@ GOLAY_OLD = "    uint32_t b_codeword = CGolay24128::encode23127(c1);\n"
 GOLAY_NEW = "    uint32_t b_codeword = CGolay24128::encode23127(c1) >> 1;\n"
 LEGACY_ANCHOR = "static const int b_lengths[9] = {7, 5, 5, 9, 7, 5, 4, 4, 3};"
 FILTER = "highpass=f=180,lowpass=f=3400"
+RF_FILTER = "highpass=f=250,lowpass=f=2800"
+RF_GATE_RMS = 104  # about -50 dBFS before the 30 dB reduction
+RF_GATE_CONTEXT = 6  # 60 ms on either side of speech
+RF_FADE_SAMPLES = 80  # 10 ms at 8 kHz
+CANONICAL_SILENCE = bytes.fromhex("f002920e0b20000000")
 PAD = 480
 FRAME_BYTES = 320
 
@@ -172,10 +177,10 @@ def level(data, target_db=-20.0):
     return pack([round(x * gain) for x in samples])
 
 
-def prepare_pcm(master, work):
+def prepare_pcm(master, work, *, rf_cleanup=False):
     raw = work / "filtered.raw"
     run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-i", master, "-af", FILTER, "-ar", "8000", "-ac", "1",
+        "-i", master, "-af", RF_FILTER if rf_cleanup else FILTER, "-ar", "8000", "-ac", "1",
         "-acodec", "pcm_s16le", "-f", "s16le", raw)
     samples = list(unpack(level(raw.read_bytes())))
     active = [i for i, x in enumerate(samples) if abs(x) >= 250]
@@ -184,7 +189,33 @@ def prepare_pcm(master, work):
     samples = samples[max(0, active[0] - PAD):active[-1] + 1 + PAD]
     # Explicit frame alignment; retain 60 ms padding where present.
     samples.extend([0] * (-len(samples) % 160))
-    return pack(samples)
+    pcm = pack(samples)
+    return clean_rf_pcm(pcm) if rf_cleanup else pcm
+
+
+def clean_rf_pcm(pcm):
+    """Conservative offline gate with speech context and 10 ms boundary fades."""
+    samples = list(unpack(pcm))
+    window = RF_FADE_SAMPLES
+    blocks = [samples[i:i+window] for i in range(0, len(samples), window)]
+    active = [sum(x*x for x in block) >= RF_GATE_RMS**2 * len(block) for block in blocks]
+    keep = [any(active[max(0, i-RF_GATE_CONTEXT):i+RF_GATE_CONTEXT+1])
+            for i in range(len(blocks))]
+    result = []
+    for i, block in enumerate(blocks):
+        if not keep[i]:
+            result.extend([0] * len(block))
+            continue
+        fade_in = i == 0 or not keep[i-1]
+        fade_out = i == len(blocks)-1 or not keep[i+1]
+        for j, value in enumerate(block):
+            gain = 1.0
+            if fade_in:
+                gain = min(gain, j / max(1, len(block)-1))
+            if fade_out:
+                gain = min(gain, (len(block)-1-j) / max(1, len(block)-1))
+            result.append(round(value * gain))
+    return pack(result)
 
 
 def attenuate_input(pcm, db):
@@ -202,10 +233,18 @@ def chunks(data, size):
         yield data[pos:pos + size]
 
 
-def encode(codec, pcm):
+def encode(codec, pcm, *, clean_silence=False):
     codec.reset_encoder()
     output = []
+    in_silence = False
     for frame in chunks(pcm, FRAME_BYTES):
+        if clean_silence and not any(frame):
+            # Legacy-packed archive: loader substitutes canonical silence
+            # using corresponding zero PCM frames.
+            in_silence = True
+        elif clean_silence and in_silence:
+            codec.reset_encoder()
+            in_silence = False
         ambe = codec.encode(frame)
         validate_canonical_frame(ambe)
         validate_canonical_frame(repair(ambe))
@@ -280,6 +319,8 @@ def main():
     }
     spec["input_attenuation_db"] = args.input_attenuation
     spec["rf_only"] = args.rf_only
+    if args.rf_only:
+        spec["rf_cleanup"] = "250-2800hz-gate-fade-v1"
     previous_manifest = None
     if args.reuse_masters is not None:
         source = args.reuse_masters.expanduser().resolve()
@@ -337,8 +378,8 @@ def main():
                         raise RuntimeError(f"Copied master checksum mismatch: {name}")
                 else:
                     synthesize(args, text, target, work)
-                pcm = attenuate_input(prepare_pcm(target, work), args.input_attenuation)
-                ambe = encode(codec, pcm)
+                pcm = attenuate_input(prepare_pcm(target, work, rf_cleanup=args.rf_only), args.input_attenuation)
+                ambe = encode(codec, pcm, clean_silence=args.rf_only)
                 decoded = decode(codec, ambe)
                 if len(decoded) != len(pcm) or not any(unpack(decoded)):
                     raise RuntimeError(f"Invalid decoded audio for {name}")
@@ -377,7 +418,7 @@ def main():
                                "channels": 1, "encoding": "signed little-endian"},
                 "silence_trim": {"absolute_sample_threshold": 250,
                                  "retained_padding_ms": 60},
-                "build": {"filter": FILTER, "active_rms_dbfs": -20,
+                "build": {"filter": RF_FILTER if args.rf_only else FILTER, "active_rms_dbfs": -20,
                           "peak_ceiling_dbfs": -3, "input_attenuation_db": args.input_attenuation,
                           "encoder_source_sha256": patched_source_sha,
                           "baseline_sha256": spec["baseline_sha256"],
@@ -387,6 +428,8 @@ def main():
             }
             if args.rf_only:
                 manifest["format"] = "rf-pcm-and-ambe-plus-2-v1"
+                manifest["build"]["rf_cleanup"] = {"gate_rms": RF_GATE_RMS, "gate_context_ms": 60,
+                    "fade_ms": 10, "silence": "canonical-dmr-silence-for-zero-pcm"}
             archive = out / ("parrot_rf_voice_assets.tar.gz" if args.rf_only else "parrot_voice_assets.tar.gz")
             write_archive(archive, manifest, assets, pcm_assets if args.rf_only else None)
             # Independently reread the actual archive and validate each frame.
@@ -415,10 +458,25 @@ def main():
                 write_wave(samples / f"{label}_rf_attenuated.wav", rf, 8000)
                 write_wave(samples / f"{label}_rf_matched.wav", level(rf), 8000)
             if args.rf_only:
-                # Runtime resets the encoder for each prompt and uses canonical OP25 packing.
-                # The disposable legacy-layout builder repairs its output exactly once.
-                encoded = b"".join(encode(codec, attenuate_input(pcm_assets[n], args.attenuation)) for n in REPORT)
-                single = decode(codec, encoded)
+                # Match live RF: reset for each prompt and after gated silence.
+                # Canonical silence is never passed through the legacy repair.
+                transmitted = []
+                for name in REPORT:
+                    codec.reset_encoder()
+                    in_silence = False
+                    for frame in chunks(attenuate_input(pcm_assets[name], args.attenuation), FRAME_BYTES):
+                        if not any(frame):
+                            transmitted.append(CANONICAL_SILENCE)
+                            in_silence = True
+                            continue
+                        if in_silence:
+                            codec.reset_encoder()
+                            in_silence = False
+                        canonical = repair(codec.encode(frame))
+                        validate_canonical_frame(canonical)
+                        transmitted.append(canonical)
+                codec.reset_decoder()
+                direct = b"".join(codec.decode(frame) for frame in transmitted)
                 write_wave(samples / "rf_single_pass.wav", single, 8000)
                 write_wave(samples / "rf_single_pass_matched.wav", level(single), 8000)
             summary = {"archive_sha256": sha(archive.read_bytes()), "assets": len(assets),

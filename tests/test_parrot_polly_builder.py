@@ -76,3 +76,18 @@ def test_rf_archive_contains_separate_pcm_bank(tmp_path):
     with tarfile.open(path, "r:gz") as tar:
         assert tar.extractfile("pcm/number_0.pcm").read() == pcm
         assert tar.extractfile("ambe/number_0.ambe").read() == ambe
+
+
+def test_rf_cleanup_suppresses_only_quiet_gaps_and_fades_edges():
+    quiet = [12] * 1600
+    speech = [2000, -2000] * 800
+    result = builder.unpack(builder.clean_rf_pcm(builder.pack(quiet + speech + quiet)))
+    assert len(result) == 4800
+    assert result[:800] == (0,) * 800
+    assert result[-800:] == (0,) * 800
+    assert result[1600:3200] == tuple(speech)
+    assert result[0] == result[-1] == 0
+    assert not any(builder.clean_rf_pcm(bytes(320)))
+    tail = [60, -60] * 160
+    result = builder.unpack(builder.clean_rf_pcm(builder.pack(speech + tail + quiet)))
+    assert result[1600:1920] == tuple(tail)

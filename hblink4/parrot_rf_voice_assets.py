@@ -66,6 +66,10 @@ def load_rf_assets(path=None):
             for offset in range(0, len(raw), 9):
                 frame = repair_legacy_opendmr_parameter_packing(raw[offset:offset+9])
                 validate_canonical_frame(frame)
+                # Fallback uses canonical silence for gated PCM too.
+                pcm_offset = offset // 9 * 320
+                if not any(pcm[name][pcm_offset:pcm_offset+320]):
+                    frame = bytes.fromhex("f002920e0b20000000")
                 corrected.append(frame)
             ambe[name] = b"".join(corrected)
     return pcm, ambe

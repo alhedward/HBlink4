@@ -49,3 +49,25 @@ def test_encoder_unavailable_uses_direct_ambe_fallback(monkeypatch):
                 source_id=(9990).to_bytes(3, "big"), assets=assets,
                 stream_id=b"\x12\x34\x56\x78")
     assert voice.build_telemetry_packets(**args, pcm_assets=pcm_assets) == voice.build_telemetry_packets(**args)
+
+
+def test_rf_silent_frames_bypass_encoder_and_resume_cleanly(monkeypatch):
+    calls = []
+    canonical = bytes.fromhex("f002920e0b20000000")
+
+    class EncoderSpy:
+        def reset_encoder(self):
+            calls.append("reset")
+        def encode(self, pcm):
+            assert any(pcm)
+            calls.append("encode")
+            return canonical
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr(voice, "OpenDMRParrotCodec", EncoderSpy)
+    speech = struct.pack("<160h", *([1000] * 160))
+    frames = voice._pcm_encode_frames(["one"], {"one": speech + bytes(320) + speech}, 0)
+    assert calls == ["reset", "encode", "reset", "encode", "close"]
+    assert frames[7] == voice._SILENCE_AMBE_FRAMES[7 % 3]
+    assert len(frames) == 15

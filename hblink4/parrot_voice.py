@@ -98,10 +98,19 @@ def _pcm_encode_frames(tokens, pcm_assets, attenuation_db: float):
             if not payload or len(payload) % 320:
                 raise ValueError(f"Invalid RF PCM asset: {token}")
             codec.reset_encoder()
+            in_silence = False
             for offset in range(0, len(payload), 320):
                 pcm = payload[offset:offset + 320]
+                adjusted = _attenuate_pcm(pcm, attenuation_db)
+                if not any(adjusted):
+                    frames.append(_impl._SILENCE_AMBE_FRAMES[len(frames) % 3])
+                    in_silence = True
+                    continue
+                if in_silence:
+                    codec.reset_encoder()
+                    in_silence = False
                 # Production codec already emits OP25-packed canonical frames.
-                encoded = codec.encode(_attenuate_pcm(pcm, attenuation_db))
+                encoded = codec.encode(adjusted)
                 frames.append(_impl._interleave_ambe_frame(encoded))
         for _ in range(2):
             frames.extend(_impl._SILENCE_AMBE_FRAMES)
