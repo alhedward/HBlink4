@@ -1,7 +1,7 @@
 # TG9990 parrot spoken-report voice quality — handover
 
-Date: 2026-12-09  
-Status: planning only; no replacement voice assets generated or deployed.
+Date: 2026-12-10  
+Status: local build tool prepared; no replacement voice assets generated or deployed. The owner approved building the initial Olivia Neural candidate and deploying after validation for live radio testing.
 
 ## Objective
 
@@ -14,7 +14,7 @@ Improve the clarity, crispness and intelligibility of the synthesised TG9990 spo
 - `scripts/generate_parrot_voice_assets.py` defines the vocabulary and generates `hblink4/parrot_voice_assets.tar.gz` offline.
 - The archive contains 210 pre-encoded AMBE+2 assets: fixed phrases and number clips 0–200, plus a manifest. A canonical AMBE frame is 9 bytes and represents 20 ms. The deployed archive is not a PCM or text-to-speech library. Text is defined in the generator; the original MP3 and PCM masters are not retained in the repository.
 - Current source engine: gTTS / Google Translate speech, English, Australian TLD (`com.au`). The build converts MP3 to 8 kHz mono signed 16-bit little-endian PCM, trims/aligns samples to 160-sample frames, and invokes OpenDMR to encode.
-- Runtime selects pre-encoded fragments and builds DMR voice bursts; no runtime TTS or AMBE encoder is needed for the RF report. Browser TG9990 uses a separate local PCM parrot and can decode the shared timeslot-report assets.
+- Runtime selects pre-encoded fragments and builds DMR voice bursts. Current parrot_voice.py can decode, attenuate and re-encode through the installed OpenDMR library; direct AMBE is the fallback. No runtime TTS is needed. Browser TG9990 uses a separate local PCM parrot and can decode the shared timeslot-report assets.
 - Preserve the existing validated archive as the reference/rollback candidate. See `docs/parrot_voice_telemetry.md` and the root handover's historical 49-bit packing findings.
 
 ## Proposed build-time alternatives
@@ -38,7 +38,7 @@ Starting DSP candidates (not mandatory settings):
 - Evaluate natural speaking rate around 90–100% where supported. Avoid excessive compression, sibilance, clipping, aggressive filtering and unnatural cadence.
 - Resample with proper anti-alias filtering to 8 kHz mono signed PCM16LE. Retain suitable silence padding and 160-sample/20 ms alignment.
 
-Only regenerate the full 210-asset archive after the owner auditions and approves a voice and processing profile. Build offline; no TTS calls during a parrot session.
+The owner has approved generating the initial full Olivia Neural candidate for live radio audition. Build offline; no TTS calls during a parrot session.
 
 ## Codec and validation requirements
 
@@ -56,4 +56,17 @@ Only regenerate the full 210-asset archive after the owner auditions and approve
 4. Implement a reproducible offline generator on a feature branch, retain masters and generate the complete replacement archive only after approval.
 5. Open a reviewed HBlink4 PR and require regression CI. After merge, separately pin the approved revision in hblink-website and follow normal deployment review/approval and live verification.
 
-This handover is documentation only. No voice engine has been chosen definitively, no assets have been generated or replaced, no AWS spend authorised, and no production services or infrastructure changed.
+## Local build instructions (2026-12-10)
+
+On the owner's Linux workstation with working AWS CLI v2 credentials, git, make, gcc, g++, Python 3 and ffmpeg installed:
+
+    cd ~/git/HBlink4
+    git fetch origin feature/parrot-polly-voice
+    git worktree add --detach ~/git/HBlink4-voice-build FETCH_HEAD
+    cd ~/git/HBlink4-voice-build
+    set -o pipefail
+    python3 scripts/build_parrot_polly_voice.py --output ~/git/parrot-olivia-build 2>&1 | tee ~/git/parrot-olivia-build.log
+
+Return ~/git/parrot-olivia-build/parrot-olivia-return.zip and ~/git/parrot-olivia-build.log. The ZIP includes the 210 lossless WAV masters, candidate archive, manifest, hashes, and comparative samples. A matching output directory can resume using previously generated masters. No production server access is needed. Keep the original archive and live settings unchanged. The current archive loader unconditionally repairs legacy sequential packing, so the local builder patches only Golay B-block alignment and leaves sequential parameters for the loader to repair exactly once. The local RF-path sample applies a second encode/decode with representative 6 dB attenuation (not a live setting change). The current RF report omits seventy threes, but the key is retained. Initial DSP is 180 Hz–3400 Hz band limiting with active RMS -20 dBFS and -3 dBFS peak ceiling, not compression; actual intelligibility is pending testing.
+
+No replacement assets or runtime code have been deployed. Full regression and live RF validation remain mandatory.
