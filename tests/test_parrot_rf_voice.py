@@ -71,3 +71,37 @@ def test_rf_silent_frames_bypass_encoder_and_resume_cleanly(monkeypatch):
     assert calls == ["reset", "encode", "reset", "encode", "close"]
     assert frames[7] == voice._SILENCE_AMBE_FRAMES[7 % 3]
     assert len(frames) == 15
+
+
+def test_release_rf_archive_is_complete_and_pinned():
+    import hashlib
+    import json
+    import tarfile
+    from pathlib import Path
+    from hblink4.parrot_voice_assets import AMBE_ASSETS
+    archive = Path(__file__).resolve().parents[1] / "hblink4/parrot_rf_voice_assets.tar.gz"
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == (
+        "5895f1485fe2a29f6f34313556fd24e9d7f1afe41a36cc90cb2398528f74862f"
+    )
+    pcm, ambe = load_rf_assets(archive)
+    assert set(pcm) == set(ambe) == set(AMBE_ASSETS)
+    assert len(pcm) == 210
+    assert sum(len(v) // 320 for v in pcm.values()) == 11553
+    assert sum(not any(v[i:i+320]) for v in pcm.values()
+               for i in range(0, len(v), 320)) == 536
+    with tarfile.open(archive) as tar:
+        manifest = json.load(tar.extractfile("manifest.json"))
+    assert manifest["build"]["filter"] == "highpass=f=250,lowpass=f=2800"
+    assert manifest["build"]["rf_cleanup"] == {
+        "fade_ms": 10, "gate_context_ms": 60, "gate_rms": 104,
+        "silence": "canonical-dmr-silence-for-zero-pcm",
+    }
+    assert manifest["build"]["baseline_sha256"] == (
+        "4228e17a9be82e9e6d08484e39eb172c728860116cda029d3ca0aacf906eb136"
+    )
+    canonical = bytes.fromhex("f002920e0b20000000")
+    for name, data in pcm.items():
+        for offset in range(0, len(data), 320):
+            if not any(data[offset:offset+320]):
+                i = offset // 320 * 9
+                assert ambe[name][i:i+9] == canonical
