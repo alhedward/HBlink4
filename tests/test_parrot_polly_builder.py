@@ -64,3 +64,15 @@ def test_input_attenuation_is_applied_without_renormalisation():
     assert reduced == (0, 32, -32, 316, -316, 1036, -1036)
     with pytest.raises(ValueError):
         builder.attenuate_input(data, -1)
+
+
+def test_rf_archive_contains_separate_pcm_bank(tmp_path):
+    pcm = builder.pack([1, -1] * 80)
+    _, baseline = builder.read_baseline()
+    ambe = baseline["number_0"][:9]
+    path = tmp_path / "rf.tar.gz"
+    builder.write_archive(path, {"format": "rf-pcm-and-ambe-plus-2-v1"},
+                          {"number_0": ambe}, {"number_0": pcm})
+    with tarfile.open(path, "r:gz") as tar:
+        assert tar.extractfile("pcm/number_0.pcm").read() == pcm
+        assert tar.extractfile("ambe/number_0.ambe").read() == ambe

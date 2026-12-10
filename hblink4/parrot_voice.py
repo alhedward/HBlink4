@@ -2,18 +2,19 @@
 
 The proven DMR packet builder remains in parrot_voice_impl.py.  This entry point
 keeps that implementation intact, removes the trailing 73s token, and uses the
-installed OpenDMR codec to decode each bundled prompt to PCM, apply the configured
-attenuation, and encode it again before normal DMR framing.
+installed OpenDMR encoder to encode separate RF PCM prompts directly after
+configured attenuation. Pre-encoded AMBE remains an emergency fallback.
 """
 from __future__ import annotations
 
+import logging
 import math
 import struct
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
 from . import parrot_voice_impl as _impl
-from .parrot_pcm_codec import OpenDMRParrotCodec, ParrotCodecUnavailable
+from .parrot_pcm_codec import OpenDMRParrotCodec, ParrotCodecUnavailable, ParrotCodecError
 
 for _name in dir(_impl):
     if not _name.startswith("__"):
@@ -86,22 +87,20 @@ def _attenuate_pcm(pcm: bytes, attenuation_db: float) -> bytes:
     return struct.pack("<160h", *adjusted)
 
 
-def _pcm_reencode_frames(tokens, assets, attenuation_db: float):
+def _pcm_encode_frames(tokens, pcm_assets, attenuation_db: float):
     codec = OpenDMRParrotCodec()
     frames = []
     try:
-        codec.reset_encoder()
         for _ in range(2):
             frames.extend(_impl._SILENCE_AMBE_FRAMES)
         for token in tokens:
-            if token not in assets:
-                raise KeyError(f"missing AMBE voice asset: {token}")
-            payload = bytes(assets[token])
-            _impl._validate_asset(token, payload)
-            codec.reset_decoder()
-            for offset in range(0, len(payload), _impl.AMBE_FRAME_BYTES):
-                canonical = payload[offset:offset + _impl.AMBE_FRAME_BYTES]
-                pcm = codec.decode(canonical)
+            payload = bytes(pcm_assets[token])
+            if not payload or len(payload) % 320:
+                raise ValueError(f"Invalid RF PCM asset: {token}")
+            codec.reset_encoder()
+            for offset in range(0, len(payload), 320):
+                pcm = payload[offset:offset + 320]
+                # Production codec already emits OP25-packed canonical frames.
                 encoded = codec.encode(_attenuate_pcm(pcm, attenuation_db))
                 frames.append(_impl._interleave_ambe_frame(encoded))
         for _ in range(2):
@@ -122,15 +121,24 @@ def build_telemetry_packets(
     colour_code: int,
     source_id: bytes,
     assets=None,
+    pcm_assets=None,
     stream_id=None,
 ):
-    """Build a PCM-gain-adjusted report, retaining direct AMBE as safe fallback."""
+    """Encode RF PCM once; never decode AMBE to apply gain."""
     if assets is None:
-        assets = _impl.load_bundled_assets()
+        from .parrot_rf_voice_assets import load_rf_assets
+        bundled_pcm, bundled_ambe = load_rf_assets()
+        assets = bundled_ambe or _impl.load_bundled_assets()
+        if pcm_assets is None:
+            pcm_assets = bundled_pcm
     tokens = telemetry_tokens(rf_quality, slot)
-    try:
-        frames = _pcm_reencode_frames(tokens, assets, _RUNTIME_ATTENUATION_DB)
-    except ParrotCodecUnavailable:
+    if pcm_assets:
+        try:
+            frames = _pcm_encode_frames(tokens, pcm_assets, _RUNTIME_ATTENUATION_DB)
+        except (ParrotCodecUnavailable, ParrotCodecError) as exc:
+            logging.getLogger(__name__).warning("RF voice encoder unavailable; using fixed-level AMBE fallback: %s", exc)
+            frames = _impl.assemble_ambe_frames(tokens, assets)
+    else:
         frames = _impl.assemble_ambe_frames(tokens, assets)
     packets = _impl.build_dmr_voice_packets(
         frames=frames,

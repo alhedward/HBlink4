@@ -232,12 +232,14 @@ def rf_roundtrip(codec, assets, attenuation):
     return b"".join(codec.decode(frame) for frame in transmitted)
 
 
-def write_archive(path, manifest, assets):
+def write_archive(path, manifest, assets, pcm_assets=None):
     with path.open("wb") as out:
         with gzip.GzipFile(filename="", fileobj=out, mtime=0, compresslevel=9) as gz:
             with tarfile.open(fileobj=gz, mode="w") as tar:
                 members = {"manifest.json": json_bytes(manifest)}
                 members.update({f"ambe/{k}.ambe": v for k, v in assets.items()})
+                if pcm_assets is not None:
+                    members.update({f"pcm/{k}.pcm": v for k, v in pcm_assets.items()})
                 for name, data in sorted(members.items()):
                     info = tarfile.TarInfo(name)
                     info.size = len(data)
@@ -254,7 +256,10 @@ def main():
     parser.add_argument("--attenuation", type=float, default=6.0)
     parser.add_argument("--input-attenuation", type=float, default=0.0)
     parser.add_argument("--reuse-masters", type=Path, help="Verified previous build; no Polly calls")
+    parser.add_argument("--rf-only", action="store_true", help="Build separate RF PCM and AMBE fallback archive")
     args = parser.parse_args()
+    if args.rf_only and (args.reuse_masters is None or args.input_attenuation != 30):
+        parser.error("RF release requires verified cached masters and exactly 30 dB input attenuation")
     if not 0 <= args.input_attenuation <= 60:
         parser.error("input attenuation must be between 0 and 60 dB")
     if not 0 <= args.attenuation <= 60:
@@ -274,6 +279,7 @@ def main():
         "baseline_sha256": sha(BASELINE.read_bytes()),
     }
     spec["input_attenuation_db"] = args.input_attenuation
+    spec["rf_only"] = args.rf_only
     previous_manifest = None
     if args.reuse_masters is not None:
         source = args.reuse_masters.expanduser().resolve()
@@ -322,7 +328,7 @@ def main():
             if len(decode(codec, encode(codec, probe))) != len(probe):
                 raise RuntimeError("Codec round-trip length mismatch")
             log(f"OpenDMR {codec.version}; patched source sha256={patched_source_sha}")
-            assets, meta, processed_report = {}, {}, {}
+            assets, meta, processed_report, pcm_assets = {}, {}, {}, {}
             for index, (name, text) in enumerate(sorted(words.items()), 1):
                 target = masters / f"{name}.wav"
                 if previous_manifest is not None:
@@ -343,6 +349,9 @@ def main():
                     "duration_seconds": len(ambe) // 9 * 0.02,
                     "sha256": sha(ambe), "source_master_sha256": sha(target.read_bytes()),
                 }
+                if args.rf_only:
+                    pcm_assets[name] = pcm
+                    meta[name].update(pcm_file=f"pcm/{name}.pcm", pcm_bytes=len(pcm), pcm_sha256=sha(pcm))
                 if name in REPORT:
                     processed_report[name] = pcm
                 log(f"[{index:03d}/210] {name}: {len(ambe)//9} frames")
@@ -376,8 +385,10 @@ def main():
                           "generator_sha256": sha(Path(__file__).read_bytes())},
                 "assets": meta,
             }
-            archive = out / "parrot_voice_assets.tar.gz"
-            write_archive(archive, manifest, assets)
+            if args.rf_only:
+                manifest["format"] = "rf-pcm-and-ambe-plus-2-v1"
+            archive = out / ("parrot_rf_voice_assets.tar.gz" if args.rf_only else "parrot_voice_assets.tar.gz")
+            write_archive(archive, manifest, assets, pcm_assets if args.rf_only else None)
             # Independently reread the actual archive and validate each frame.
             with tarfile.open(archive, "r:gz") as tar:
                 if json.load(tar.extractfile("manifest.json")) != manifest:
@@ -388,6 +399,10 @@ def main():
                         raise RuntimeError(f"Archive payload mismatch: {name}")
                     for frame in chunks(data, 9):
                         validate_canonical_frame(repair(frame))
+                    if args.rf_only:
+                        raw = tar.extractfile(f"pcm/{name}.pcm").read()
+                        if raw != pcm_assets[name] or len(raw) != len(data) // 9 * 320:
+                            raise RuntimeError(f"RF PCM archive mismatch: {name}")
             (out / "manifest.json").write_bytes(json_bytes(manifest))
             samples = out / "samples"
             samples.mkdir(exist_ok=True)
@@ -399,6 +414,13 @@ def main():
                 rf = rf_roundtrip(codec, bank, args.attenuation)
                 write_wave(samples / f"{label}_rf_attenuated.wav", rf, 8000)
                 write_wave(samples / f"{label}_rf_matched.wav", level(rf), 8000)
+            if args.rf_only:
+                # Runtime resets the encoder for each prompt and uses canonical OP25 packing.
+                # The disposable legacy-layout builder repairs its output exactly once.
+                encoded = b"".join(encode(codec, attenuate_input(pcm_assets[n], args.attenuation)) for n in REPORT)
+                single = decode(codec, encoded)
+                write_wave(samples / "rf_single_pass.wav", single, 8000)
+                write_wave(samples / "rf_single_pass_matched.wav", level(single), 8000)
             summary = {"archive_sha256": sha(archive.read_bytes()), "assets": len(assets),
                        "frames": sum(len(v)//9 for v in assets.values()),
                        "characters": sum(len(t) for t in words.values()),
