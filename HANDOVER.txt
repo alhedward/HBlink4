@@ -1,9 +1,22 @@
 HBlink4 HANDOVER
 ================
-Updated: 2026-09-01
+Updated: 2026-12-10 (offline Polly build; September incident notes retained below)
 
-Repository
-----------
+Next task: parrot spoken-report voice quality
+--------------------------------------------
+- Owner requests a clearer, crisper TG9990 synthesised report.
+- See docs/parrot_voice_quality_handover.md for the current asset architecture, candidate voice engines, lossless PCM master proposal, matched-level AMBE round-trip audition plan, codec safeguards and deployment gates.
+- HBlink4 main and hblink-website configured pin were both f491acc3b54ba716c57d0e61af1a41ebfea7a369 at review; live installed revision was not checked.
+- Owner approved initial build and deployment for radio testing, subject to successful validation. Sydney Polly DescribeVoices confirmed Olivia supports neural and generative; use Neural first.
+- Original OpenDMR upstream clone returned an authentication error on the owner's workstation and a 404 via GitHub API. The hicaoc/softdmr fork exposes the exact pinned commit d28164b39ba4d91ad5948ff22707937f8944f70f and both expected source anchors; use this mirror for the local build. Existing deployment bootstrap still references original upstream; review separately before production deployment.
+- Feature branch feature/parrot-polly-voice includes scripts/build_parrot_polly_voice.py and focused tests; no production assets or runtime changed yet.
+- Local build completed on 2026-12-10 at branch commit 43e134d4b02f6b6a242cb3104ec0fe3e279f8f27. Owner returned parrot-olivia-return.zip and build log, and downloaded a private full production config backup. Independent checks verified all 210 master hashes, vocabulary entries, 11,576 AMBE frames, Golay coding, known packing vector and archive SHA-256 4228e17a9be82e9e6d08484e39eb172c728860116cda029d3ca0aacf906eb136 (112747 bytes). Representative report 9.9 s versus existing 13.2 s. RF intelligibility not yet tested. Tests now require this exact archive and Polly provenance; binary still needs to be pushed by owner from local build because connector cannot transfer the sandbox binary.
+- Important: existing loader repairs legacy 49-bit layout unconditionally. Build with only the Golay alignment patch, not the production encoder's additional 49-bit patch, and repair exactly once for previews. Current RF runtime can decode/attenuate/re-encode, so audition both one-pass and two-pass audio. No trailing 73s in the current RF report, although the vocabulary key remains.
+- Next: commit the verified archive on feature/parrot-polly-voice, require full regression CI, then review PR #25. Plan a targeted revision-consistent asset update with checksum protection and rollback; ordinary production CD reconciles local-service policy and can rewrite config/config.json, so do not run it unmodified if exact preservation is required. Verify live EIP instance, installed revision, configuration checksums and service health. No deployment yet.
+- The September incident notes below are historical and must not be treated as a fresh verification of production.
+
+Repository (September 2026 historical record)
+--------------------------------------------
 Canonical repository: https://github.com/alhedward/HBlink4.git
 Default branch: main
 Validated production base: f97d74c40902032bdb2258339c13c50227bb3f93
@@ -55,8 +68,8 @@ Safety / invariants
 - Never expose HomeBrew/OpenBridge passphrases, full config backups, password hashes, Cognito credentials or tokens.
 - Production must never run gTTS/ffmpeg tooling.
 
-Validation and deployment next steps
-------------------------------------
+September 2026 validation and deployment plan (historical)
+--------------------------------------------------------
 1. Require HBlink4 Regression CI to pass on fix/parrot-runtime-60db.
 2. Merge only after required review/CI gates are satisfied.
 3. Pin the exact merged HBlink4 SHA in hblink-website on a fresh fix branch.

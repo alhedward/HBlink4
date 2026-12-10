@@ -1,3 +1,6 @@
+import hashlib
+from pathlib import Path
+
 from hblink4.parrot_ambe import validate_canonical_frame
 from hblink4.parrot_voice_assets import AMBE_ASSETS, ASSET_MANIFEST, OPENDMR_COMMIT
 
@@ -31,8 +34,19 @@ def test_bundled_parrot_voice_vocabulary_is_complete_and_frame_aligned():
     for payload in AMBE_ASSETS.values():
         for offset in range(0, len(payload), 9):
             validate_canonical_frame(payload[offset:offset + 9])
-    assert ASSET_MANIFEST["source_tts"]["lang"] == "en"
-    assert ASSET_MANIFEST["source_tts"]["tld"] == "com.au"
+    assert ASSET_MANIFEST["source_tts"] == {
+        "engine": "Amazon Polly neural",
+        "language_code": "en-AU",
+        "output_format": "pcm",
+        "region": "ap-southeast-2",
+        "sample_rate_hz": 16000,
+        "voice_id": "Olivia",
+    }
+    assert sum(len(payload) // 9 for payload in AMBE_ASSETS.values()) == 11576
+    archive = Path(__file__).resolve().parents[1] / "hblink4/parrot_voice_assets.tar.gz"
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == (
+        "4228e17a9be82e9e6d08484e39eb172c728860116cda029d3ca0aacf906eb136"
+    )
 
 
 def test_bundled_assets_cover_requested_example_report():
