@@ -1,0 +1,56 @@
+"""Offline builder invariants. No AWS calls or codec stubs in CI."""
+import importlib.util
+import math
+from pathlib import Path
+import tarfile
+import json
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/build_parrot_polly_voice.py"
+spec = importlib.util.spec_from_file_location("polly_builder", SCRIPT)
+builder = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(builder)
+
+
+def test_existing_vocabulary_and_packing_oracle():
+    words, assets = builder.read_baseline()
+    assert set(words) == set(assets) == builder.EXPECTED
+    assert len(words) == 210
+    assert set(builder.REPORT) <= set(words)
+    assert builder.repair(bytes.fromhex("b40930d10843ce4769")).hex() == "b0357c6213d29f05c5"
+
+
+def test_level_never_exceeds_peak_ceiling_and_handles_quiet_samples():
+    samples = [round(32000 * math.sin(i / 10)) for i in range(1600)]
+    result = builder.unpack(builder.level(builder.pack(samples)))
+    assert len(result) == len(samples)
+    assert max(map(abs, result)) <= round(32767 * 10 ** (-3 / 20))
+    assert any(builder.unpack(builder.level(builder.pack([0, 1, -1, 0]))))
+    with pytest.raises(RuntimeError, match="silent"):
+        builder.level(builder.pack([0] * 160))
+
+
+def test_archive_deterministic_and_payload_unchanged(tmp_path):
+    _, baseline = builder.read_baseline()
+    manifest = {"assets": {"number_0": {"file": "ambe/number_0.ambe"}}}
+    data = {"number_0": baseline["number_0"]}
+    first, second = tmp_path / "first.tar.gz", tmp_path / "second.tar.gz"
+    builder.write_archive(first, manifest, data)
+    builder.write_archive(second, manifest, data)
+    assert first.read_bytes() == second.read_bytes()
+    with tarfile.open(first, "r:gz") as tar:
+        assert json.load(tar.extractfile("manifest.json")) == manifest
+        assert tar.extractfile("ambe/number_0.ambe").read() == data["number_0"]
+
+
+def test_wave_and_frame_alignment(tmp_path):
+    pcm = builder.pack([0, 1, -1, 0] * 40)
+    path = tmp_path / "master.wav"
+    builder.write_wave(path, pcm, 16000)
+    assert builder.read_wave(path, 16000) == pcm
+    with pytest.raises(RuntimeError):
+        builder.read_wave(path, 8000)
+    assert list(builder.chunks(pcm, 320)) == [pcm]
+    with pytest.raises(RuntimeError):
+        list(builder.chunks(pcm + b"x", 320))
