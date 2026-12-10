@@ -187,6 +187,14 @@ def prepare_pcm(master, work):
     return pack(samples)
 
 
+def attenuate_input(pcm, db):
+    """Apply amplitude reduction after trimming/normalising, before encoding."""
+    if not 0 <= db <= 60:
+        raise ValueError("input attenuation must be within 0–60 dB")
+    gain = 10 ** (-db / 20)
+    return pack([round(sample * gain) for sample in unpack(pcm)])
+
+
 def chunks(data, size):
     if not data or len(data) % size:
         raise RuntimeError(f"Unexpected frame alignment: {len(data)} / {size}")
@@ -244,12 +252,16 @@ def main():
     parser.add_argument("--region", default="ap-southeast-2")
     parser.add_argument("--engine", choices=["neural", "generative"], default="neural")
     parser.add_argument("--attenuation", type=float, default=6.0)
+    parser.add_argument("--input-attenuation", type=float, default=0.0)
+    parser.add_argument("--reuse-masters", type=Path, help="Verified previous build; no Polly calls")
     args = parser.parse_args()
+    if not 0 <= args.input_attenuation <= 60:
+        parser.error("input attenuation must be between 0 and 60 dB")
     if not 0 <= args.attenuation <= 60:
         parser.error("attenuation must be between 0 and 60 dB")
     if sys.byteorder != "little":
         parser.error("This build requires a little-endian host")
-    for command in ("aws", "git", "make", "gcc", "g++", "ffmpeg", "env"):
+    for command in (("aws",) if args.reuse_masters is None else ()) + ("git", "make", "gcc", "g++", "ffmpeg", "env"):
         if not shutil.which(command):
             parser.error(f"Missing dependency: {command}")
     out = args.output.expanduser().resolve()
@@ -261,6 +273,26 @@ def main():
         "language_code": "en-AU", "sample_rate": 16000, "words": words,
         "baseline_sha256": sha(BASELINE.read_bytes()),
     }
+    spec["input_attenuation_db"] = args.input_attenuation
+    previous_manifest = None
+    if args.reuse_masters is not None:
+        source = args.reuse_masters.expanduser().resolve()
+        if source == out or source in out.parents or out in source.parents:
+            parser.error("Reuse source and output must be separate")
+        previous_manifest = json.loads((source / "manifest.json").read_text())
+        if previous_manifest["source_tts"] != {
+            "engine": f"Amazon Polly {args.engine}", "voice_id": "Olivia",
+            "language_code": "en-AU", "region": args.region,
+            "sample_rate_hz": 16000, "output_format": "pcm",
+        } or set(previous_manifest["assets"]) != EXPECTED:
+            parser.error("Reuse source has incompatible vocabulary or voice provenance")
+        for name, text in words.items():
+            entry = previous_manifest["assets"][name]
+            master = source / "masters" / f"{name}.wav"
+            if entry["text"] != text or sha(master.read_bytes()) != entry["source_master_sha256"]:
+                parser.error(f"Master verification failed: {name}")
+            read_wave(master, 16000)
+        spec["reused_manifest_sha256"] = sha((source / "manifest.json").read_bytes())
     out.mkdir(parents=True, exist_ok=True)
     spec_path = out / "build_spec.json"
     if spec_path.exists():
@@ -293,8 +325,13 @@ def main():
             assets, meta, processed_report = {}, {}, {}
             for index, (name, text) in enumerate(sorted(words.items()), 1):
                 target = masters / f"{name}.wav"
-                synthesize(args, text, target, work)
-                pcm = prepare_pcm(target, work)
+                if previous_manifest is not None:
+                    shutil.copyfile(source / "masters" / f"{name}.wav", target)
+                    if sha(target.read_bytes()) != previous_manifest["assets"][name]["source_master_sha256"]:
+                        raise RuntimeError(f"Copied master checksum mismatch: {name}")
+                else:
+                    synthesize(args, text, target, work)
+                pcm = attenuate_input(prepare_pcm(target, work), args.input_attenuation)
                 ambe = encode(codec, pcm)
                 decoded = decode(codec, ambe)
                 if len(decoded) != len(pcm) or not any(unpack(decoded)):
@@ -332,7 +369,8 @@ def main():
                 "silence_trim": {"absolute_sample_threshold": 250,
                                  "retained_padding_ms": 60},
                 "build": {"filter": FILTER, "active_rms_dbfs": -20,
-                          "peak_ceiling_dbfs": -3, "encoder_source_sha256": patched_source_sha,
+                          "peak_ceiling_dbfs": -3, "input_attenuation_db": args.input_attenuation,
+                          "encoder_source_sha256": patched_source_sha,
                           "baseline_sha256": spec["baseline_sha256"],
                           "codec_version": codec.version, "encoder_source_repository": UPSTREAM,
                           "generator_sha256": sha(Path(__file__).read_bytes())},
@@ -365,6 +403,7 @@ def main():
                        "frames": sum(len(v)//9 for v in assets.values()),
                        "characters": sum(len(t) for t in words.values()),
                        "attenuation_db_for_samples": args.attenuation,
+                       "input_attenuation_db": args.input_attenuation,
                        "git_revision": capture("git", "-C", ROOT, "rev-parse", "HEAD"),
                        "status": "local codec and asset checks passed; CI and RF tests pending"}
             (out / "build_summary.json").write_bytes(json_bytes(summary))
