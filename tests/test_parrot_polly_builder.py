@@ -54,3 +54,13 @@ def test_wave_and_frame_alignment(tmp_path):
     assert list(builder.chunks(pcm, 320)) == [pcm]
     with pytest.raises(RuntimeError):
         list(builder.chunks(pcm + b"x", 320))
+
+
+def test_input_attenuation_is_applied_without_renormalisation():
+    samples = [0, 1000, -1000, 10000, -10000, 32767, -32768]
+    data = builder.pack(samples)
+    assert builder.attenuate_input(data, 0) == data
+    reduced = builder.unpack(builder.attenuate_input(data, 30))
+    assert reduced == (0, 32, -32, 316, -316, 1036, -1036)
+    with pytest.raises(ValueError):
+        builder.attenuate_input(data, -1)
