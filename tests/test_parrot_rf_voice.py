@@ -123,6 +123,6 @@ def test_restored_rf_voice_bank_uses_original_ambe_without_codec(monkeypatch):
     args = dict(rf_quality={}, slot=1, dst_id=(9990).to_bytes(3, "big"),
                 repeater_id=(5050001).to_bytes(4, "big"), colour_code=1,
                 source_id=(9990).to_bytes(3, "big"),
-                stream_id=b"\\x12\\x34\\x56\\x78")
+                stream_id=bytes.fromhex("12345678"))
     assert voice.build_telemetry_packets(**args) == voice.build_telemetry_packets(
         **args, assets=original, pcm_assets={})
