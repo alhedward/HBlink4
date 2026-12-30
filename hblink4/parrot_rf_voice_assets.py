@@ -10,7 +10,7 @@ import json
 import tarfile
 from pathlib import Path
 
-from .parrot_voice_assets import OPENDMR_COMMIT, _EXPECTED_NAMES
+from .parrot_voice_assets import OPENDMR_COMMIT, _EXPECTED_NAMES, _load_assets
 from .parrot_ambe import repair_legacy_opendmr_parameter_packing, validate_canonical_frame
 
 _ARCHIVE = Path(__file__).with_name("parrot_rf_voice_assets.tar.gz")
@@ -73,3 +73,19 @@ def load_rf_assets(path=None):
                 corrected.append(frame)
             ambe[name] = b"".join(corrected)
     return pcm, ambe
+
+
+_LEGACY_RF_ARCHIVE = Path(__file__).with_name("parrot_rf_legacy_assets.tar.gz")
+_LEGACY_RF_SHA256 = "0b853269e9fbc148120f409ebded62fde9d6766694d2726b27fbb90dedda95b4"
+
+
+def load_active_rf_assets():
+    """Restore original RF speech directly, with the current lossless packing repair.
+
+    No runtime PCM/AMBE conversion or gain is applied. The experimental PCM bank
+    remains bundled for future offline investigation, not live RF playback.
+    """
+    if hashlib.sha256(_LEGACY_RF_ARCHIVE.read_bytes()).hexdigest() != _LEGACY_RF_SHA256:
+        raise RuntimeError("Original RF voice archive checksum mismatch")
+    assets, _ = _load_assets(_LEGACY_RF_ARCHIVE)
+    return {}, assets

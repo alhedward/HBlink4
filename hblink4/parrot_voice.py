@@ -2,8 +2,8 @@
 
 The proven DMR packet builder remains in parrot_voice_impl.py.  This entry point
 keeps that implementation intact, removes the trailing 73s token, and uses the
-installed OpenDMR encoder to encode separate RF PCM prompts directly after
-configured attenuation. Pre-encoded AMBE remains an emergency fallback.
+original pre-encoded RF voice bank directly, without another codec pass.
+The experimental RF PCM encoder remains available for explicit callers.
 """
 from __future__ import annotations
 
@@ -133,10 +133,10 @@ def build_telemetry_packets(
     pcm_assets=None,
     stream_id=None,
 ):
-    """Encode RF PCM once; never decode AMBE to apply gain."""
+    """Build RF telemetry from the active bank; explicit PCM encodes once."""
     if assets is None:
-        from .parrot_rf_voice_assets import load_rf_assets
-        bundled_pcm, bundled_ambe = load_rf_assets()
+        from .parrot_rf_voice_assets import load_active_rf_assets
+        bundled_pcm, bundled_ambe = load_active_rf_assets()
         assets = bundled_ambe or _impl.load_bundled_assets()
         if pcm_assets is None:
             pcm_assets = bundled_pcm

@@ -185,8 +185,8 @@ class ParrotService:
 
         self._rf_pcm_assets = {}
         if self.settings.voice_telemetry.enabled:
-            from .parrot_rf_voice_assets import load_rf_assets
-            self._rf_pcm_assets, rf_ambe = load_rf_assets()
+            from .parrot_rf_voice_assets import load_active_rf_assets
+            self._rf_pcm_assets, rf_ambe = load_active_rf_assets()
             if rf_ambe:
                 self._voice_assets = rf_ambe
 
@@ -200,7 +200,7 @@ class ParrotService:
             if self.settings.voice_telemetry.enabled:
                 if self._voice_assets:
                     LOGGER.info(
-                        "[PARROT] voice telemetry enabled with %d AMBE fallback assets and %d RF PCM assets",
+                        "[PARROT] voice telemetry enabled with %d AMBE assets and %d RF PCM assets",
                         len(self._voice_assets), len(self._rf_pcm_assets),
                     )
                 else:

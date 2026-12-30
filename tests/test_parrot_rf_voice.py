@@ -105,3 +105,24 @@ def test_release_rf_archive_is_complete_and_pinned():
             if not any(data[offset:offset+320]):
                 i = offset // 320 * 9
                 assert ambe[name][i:i+9] == canonical
+
+
+def test_restored_rf_voice_bank_uses_original_ambe_without_codec(monkeypatch):
+    from hblink4.parrot_rf_voice_assets import load_active_rf_assets
+    from hblink4.parrot_voice_assets import AMBE_ASSETS
+    pcm, original = load_active_rf_assets()
+    assert not pcm
+    assert set(original) == set(AMBE_ASSETS)
+    assert len(original) == 210
+    assert original["timeslot"] != AMBE_ASSETS["timeslot"]
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Original RF telemetry must not invoke a vocoder")
+
+    monkeypatch.setattr(voice, "OpenDMRParrotCodec", forbidden)
+    args = dict(rf_quality={}, slot=1, dst_id=(9990).to_bytes(3, "big"),
+                repeater_id=(5050001).to_bytes(4, "big"), colour_code=1,
+                source_id=(9990).to_bytes(3, "big"),
+                stream_id=b"\\x12\\x34\\x56\\x78")
+    assert voice.build_telemetry_packets(**args) == voice.build_telemetry_packets(
+        **args, assets=original, pcm_assets={})
