@@ -41,11 +41,12 @@ _EXPECTED_NUMBERS = {f"number_{value}" for value in range(201)}
 _EXPECTED_NAMES = _EXPECTED_FIXED | _EXPECTED_NUMBERS
 
 
-def _load_assets() -> tuple[Dict[str, bytes], Dict[str, Any]]:
-    if not _ARCHIVE.is_file():
-        raise RuntimeError(f"bundled parrot voice archive is missing: {_ARCHIVE}")
+def _load_assets(path=None) -> tuple[Dict[str, bytes], Dict[str, Any]]:
+    path = _ARCHIVE if path is None else Path(path)
+    if not path.is_file():
+        raise RuntimeError(f"bundled parrot voice archive is missing: {path}")
 
-    with tarfile.open(_ARCHIVE, "r:gz") as archive:
+    with tarfile.open(path, "r:gz") as archive:
         manifest_member = archive.getmember("manifest.json")
         manifest_stream = archive.extractfile(manifest_member)
         if manifest_stream is None:

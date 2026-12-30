@@ -4,6 +4,7 @@ Updated: 2026-12-10 (offline Polly build; September incident notes retained belo
 
 Next task: parrot spoken-report voice quality
 --------------------------------------------
+- 2026-12-30: Owner reports the live RF PCM voice is faint fuzz and approves restoring original RF responses. Restore the exact pre-Olivia archive from f491acc3b54ba716c57d0e61af1a41ebfea7a369 (SHA-256 0b853269e9fbc148120f409ebded62fde9d6766694d2726b27fbb90dedda95b4) under a separate RF-only pathname. EC2 deployment also retained /opt/hblink4/backups/parrot-assets-EKtYbk7e/old-assets.tar.gz. Use original AMBE frames directly, with lossless packing correction once, no codec pass or runtime attenuation. Keep Olivia browser archive and experimental RF PCM archive unchanged; retain existing token sequence (no 73s). Require full CI and isolated deployment, then owner RF test.
 - Owner requests a clearer, crisper TG9990 synthesised report.
 - See docs/parrot_voice_quality_handover.md for the current asset architecture, candidate voice engines, lossless PCM master proposal, matched-level AMBE round-trip audition plan, codec safeguards and deployment gates.
 - HBlink4 main and hblink-website configured pin were both f491acc3b54ba716c57d0e61af1a41ebfea7a369 at review; live installed revision was not checked.
